@@ -1,27 +1,457 @@
-🐂 MES TAURILLONS 
-Gestion de mon élevage
 
-Ajouter un animal
-Numéro national 
-Numéro de l'animal
- Date de naissance 
- 
- Date d'entrée dans l'élevage 
- 
- Poids à l'entrée (kg) 
-📷 Passeport bovin
-Aucun fichier choisi Lire le passeport automatiquement
-Informations reconnues sur le passeport 
-Vérifier et compléter les informations
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MES TAURILLONS</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:Arial,sans-serif;background:#f1f4ef;color:#243528;margin:0;padding:14px}
+header{background:#245b38;color:white;padding:22px;border-radius:14px;text-align:center}
+header h1{margin:0;font-size:25px}
+header p{margin:8px 0 0}
+.card{background:white;padding:16px;border-radius:12px;margin:14px 0;box-shadow:0 2px 7px #0001}
+h2{font-size:19px;color:#245b38;margin-top:0}
+label{display:block;font-weight:bold;margin:12px 0 5px}
+input,textarea{width:100%;padding:12px;border:1px solid #bbb;border-radius:8px;font-size:16px;background:white}
+button{border:0;border-radius:8px;padding:12px;margin:5px 3px 5px 0;background:#28643d;color:white;font-size:15px;font-weight:bold}
+button.secondary{background:#68766d}
+button.danger{background:#a83232}
+button:disabled{opacity:.5}
+.animal{border:1px solid #ddd;border-radius:10px;padding:13px;margin:12px 0}
+.animal h3{margin:4px 0;color:#245b38}
+.small{font-size:13px;color:#666}
+.alert{color:#a83232;font-weight:bold}
+.good{color:#28643d}
+img.passport{max-width:100%;max-height:300px;object-fit:contain;display:block;margin:10px auto}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#status{font-weight:bold;color:#245b38}
+</style>
+</head>
+<body>
 
-⚖️ Pesées mensuelles
-+ Ajouter une pesée
-Sortie de l'élevage
-Date de sortie 
- 
- Poids de carcasse (kg) 
-📝 Commentaires
-+ Ajouter un commentaire ENREGISTRER L'ANIMAL ANNULER
-📋 Mon élevage
-Nombre d'animaux : 0 
-Rechercher un numéro...
+<header>
+<h1>🐂 MES TAURILLONS</h1>
+<p>Gestion de mon élevage</p>
+</header>
+
+<div class="card">
+<h2 id="formTitle">➕ Ajouter un animal</h2>
+<form id="animalForm">
+<label>Numéro national</label>
+<input id="national" required placeholder="Numéro national">
+
+<label>Numéro de l'animal</label>
+<input id="number" required placeholder="Numéro de l'animal">
+
+<div class="row">
+<div>
+<label>Date de naissance</label>
+<input type="date" id="birth" required>
+</div>
+<div>
+<label>Date d'entrée</label>
+<input type="date" id="entry" required>
+</div>
+</div>
+
+<label>Poids à l'entrée (kg)</label>
+<input type="number" id="entryWeight" min="0" step="0.1" required>
+
+<h2>📷 Passeport bovin</h2>
+<input type="file" id="passport" accept="image/*,.pdf">
+<p class="small">Photo du passeport ou fichier PDF. La photo pourra être conservée avec l'animal.</p>
+<div id="passportPreview"></div>
+<button type="button" id="scanBtn">🔎 Lire le passeport automatiquement</button>
+<p id="scanStatus" class="small"></p>
+<p class="small">La reconnaissance peut être imparfaite. Vérifie toujours les numéros et les dates.</p>
+
+<h2>⚖️ Pesées mensuelles</h2>
+<div id="weights"></div>
+<button type="button" id="addWeight">+ Ajouter une pesée</button>
+
+<h2>🚚 Sortie de l'élevage</h2>
+<label>Date de sortie</label>
+<input type="date" id="exit">
+<label>Poids de carcasse (kg)</label>
+<input type="number" id="carcass" min="0" step="0.1">
+
+<h2>📝 Commentaires</h2>
+<textarea id="comments" rows="3" placeholder="Observations sur l'animal..."></textarea>
+
+<br><br>
+<button type="submit">💾 ENREGISTRER L'ANIMAL</button>
+<button type="button" class="secondary" id="cancelEdit">ANNULER</button>
+</form>
+</div>
+
+<div class="card">
+<h2>📋 Mon élevage</h2>
+<p id="count">Nombre d'animaux : 0</p>
+<input id="search" placeholder="🔎 Rechercher un numéro...">
+<div id="animals"></div>
+</div>
+
+<div class="card">
+<h2>💾 Sauvegarde</h2>
+<p class="small">Exporte tes animaux et leurs photos pour garder une copie de tes données.</p>
+<button type="button" id="backup">Exporter ma sauvegarde</button>
+<label>Restaurer une sauvegarde</label>
+<input type="file" id="restore" accept=".json,application/json">
+<p id="status"></p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+const DB_NAME = "MesTaurillonsDB";
+const STORE = "animals";
+let db;
+let editingId = null;
+let passportData = null;
+let weights = [];
+
+function openDB(){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open(DB_NAME,1);
+  request.onupgradeneeded=()=>{
+   request.result.createObjectStore(STORE,{keyPath:"id"});
+  };
+  request.onsuccess=()=>{db=request.result;resolve(db)};
+  request.onerror=()=>reject(request.error);
+ });
+}
+
+function getAll(){
+ return new Promise((resolve,reject)=>{
+  const req=db.transaction(STORE).objectStore(STORE).getAll();
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=()=>reject(req.error);
+ });
+}
+
+function saveAnimal(animal){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,"readwrite");
+  tx.objectStore(STORE).put(animal);
+  tx.oncomplete=resolve;
+  tx.onerror=()=>reject(tx.error);
+ });
+}
+
+function deleteAnimal(id){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction(STORE,"readwrite");
+  tx.objectStore(STORE).delete(id);
+  tx.oncomplete=resolve;
+  tx.onerror=()=>reject(tx.error);
+ });
+}
+
+function ageDays(date){
+ if(!date)return 0;
+ const d=new Date(date+"T12:00:00");
+ const now=new Date();
+ return Math.max(0,Math.floor((now-d)/86400000));
+}
+
+function presenceDays(a){
+ return ageDays(a.entry);
+}
+
+function monthsBetween(date1,date2){
+ const a=new Date(date1+"T12:00:00");
+ const b=new Date(date2+"T12:00:00");
+ return (b.getFullYear()-a.getFullYear())*12+
+ b.getMonth()-a.getMonth()-(b.getDate()<a.getDate()?1:0);
+}
+
+function gainText(a){
+ const all=[{date:a.entry,weight:Number(a.entryWeight)},...(a.weights||[])]
+ .filter(x=>x.date&&Number.isFinite(x.weight))
+ .sort((x,y)=>x.date.localeCompare(y.date));
+ return all.map((w,i)=>{
+  if(i===0)return "Poids initial : "+w.weight+" kg";
+  const prev=all[i-1];
+  const gain=w.weight-prev.weight;
+  const days=Math.max(1,ageDaysBetween(prev.date,w.date));
+  return w.date+" : "+w.weight+" kg | Gain : "+
+  gain.toFixed(1)+" kg | "+(gain/days).toFixed(3)+" kg/j";
+ }).join("\n");
+}
+
+function ageDaysBetween(a,b){
+ return Math.max(1,Math.floor(
+  (new Date(b+"T12:00:00")-new Date(a+"T12:00:00"))/86400000
+ ));
+}
+
+function addWeightRow(date="",weight=""){
+ const div=document.createElement("div");
+ div.className="row";
+ const d=document.createElement("input");
+ d.type="date";d.value=date;d.setAttribute("aria-label","Date de pesée");
+ const w=document.createElement("input");
+ w.type="number";w.min="0";w.step="0.1";
+ w.placeholder="Poids en kg";w.value=weight;
+ div.append(d,w);
+ document.getElementById("weights").append(div);
+}
+
+function collectWeights(){
+ return [...document.querySelectorAll("#weights .row")].map(r=>({
+  date:r.children[0].value,
+  weight:r.children[1].value
+ })).filter(x=>x.date&&x.weight!=="");
+}
+
+document.getElementById("addWeight").onclick=()=>addWeightRow();
+
+document.getElementById("passport").onchange=async e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ if(file.type==="application/pdf"){
+  passportData=null;
+  document.getElementById("passportPreview").textContent=
+  "PDF sélectionné : "+file.name+
+  ". Le fichier sera conservé après enregistrement.";
+  passportData=await fileToData(file);
+ }else{
+  passportData=await fileToData(file);
+  showPassport();
+ }
+};
+
+function fileToData(file){
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve(reader.result);
+  reader.onerror=reject;
+  reader.readAsDataURL(file);
+ });
+}
+
+function showPassport(){
+ const box=document.getElementById("passportPreview");
+ box.innerHTML="";
+ if(passportData&&passportData.startsWith("data:image")){
+  const img=document.createElement("img");
+  img.src=passportData;
+  img.className="passport";
+  box.append(img);
+ }else if(passportData){
+  box.textContent="Document enregistré.";
+ }
+}
+
+document.getElementById("scanBtn").onclick=async()=>{
+ const file=document.getElementById("passport").files[0];
+ const status=document.getElementById("scanStatus");
+ if(!file||!file.type.startsWith("image/")){
+  status.textContent="Choisis d'abord une photo du passeport.";
+  return;
+ }
+ if(!window.Tesseract){
+  status.textContent="Lecture indisponible. Vérifie ta connexion Internet.";
+  return;
+ }
+ status.textContent="Lecture en cours, patiente...";
+ try{
+  const result=await Tesseract.recognize(file,"fra+eng",{
+   logger:m=>{
+    if(m.status==="recognizing text"){
+     status.textContent="Lecture : "+Math.round(m.progress*100)+" %";
+    }
+   }
+  });
+  const text=result.data.text;
+  const numbers=text.match(/\b\d{10,14}\b/g)||[];
+  const dates=text.match(/\b\d{2}[\/.-]\d{2}[\/.-]\d{4}\b/g)||[];
+  if(numbers.length&&!document.getElementById("national").value){
+   document.getElementById("national").value=numbers[0];
+  }
+  status.textContent="Lecture terminée. Numéros trouvés : "+
+  (numbers.join(", ")||"aucun")+
+  ". Dates trouvées : "+(dates.join(", ")||"aucune")+
+  ". Vérifie et complète les champs manuellement.";
+ }catch(err){
+  status.textContent="Erreur de lecture. Tu peux remplir les champs manuellement.";
+ }
+};
+
+document.getElementById("animalForm").onsubmit=async e=>{
+ e.preventDefault();
+ const animal={
+  id:editingId||Date.now().toString(),
+  national:document.getElementById("national").value.trim(),
+  number:document.getElementById("number").value.trim(),
+  birth:document.getElementById("birth").value,
+  entry:document.getElementById("entry").value,
+  entryWeight:document.getElementById("entryWeight").value,
+  passport:passportData,
+  weights:collectWeights(),
+  exit:document.getElementById("exit").value,
+  carcass:document.getElementById("carcass").value,
+  comments:document.getElementById("comments").value
+ };
+ try{
+  await saveAnimal(animal);
+  resetForm();
+  await renderAnimals();
+  alert("Animal enregistré !");
+ }catch(err){
+  alert("Impossible d'enregistrer. Vérifie l'espace disponible sur ton téléphone.");
+ }
+};
+
+function resetForm(){
+ document.getElementById("animalForm").reset();
+ document.getElementById("weights").innerHTML="";
+ document.getElementById("passportPreview").innerHTML="";
+ document.getElementById("scanStatus").textContent="";
+ passportData=null;
+ editingId=null;
+ document.getElementById("formTitle").textContent="➕ Ajouter un animal";
+}
+
+document.getElementById("cancelEdit").onclick=resetForm;
+
+async function renderAnimals(){
+ const all=await getAll();
+ const q=document.getElementById("search").value.toLowerCase();
+ const filtered=all.filter(a=>
+  (a.number||"").toLowerCase().includes(q)||
+  (a.national||"").toLowerCase().includes(q)
+ );
+ document.getElementById("count").textContent="Nombre d'animaux : "+all.length;
+ const container=document.getElementById("animals");
+ container.innerHTML="";
+ if(!filtered.length){
+  container.textContent="Aucun animal enregistré.";
+  return;
+ }
+ filtered.sort((a,b)=>(a.number||"").localeCompare(b.number||""));
+ for(const a of filtered){
+  const div=document.createElement("div");
+  div.className="animal";
+  const title=document.createElement("h3");
+  title.textContent="🐂 "+a.number;
+  div.append(title);
+  const info=document.createElement("p");
+  info.style.whiteSpace="pre-line";
+  info.textContent=
+  "Numéro national : "+a.national+
+  "\nNaissance : "+a.birth+
+  "\nÂge : "+ageDays(a.birth)+" jours"+
+  "\nEntrée : "+a.entry+
+  "\nPrésence : "+presenceDays(a)+" jours"+
+  "\nPoids entrée : "+a.entryWeight+" kg"+
+  "\n\n"+gainText(a)+
+  "\n\nSortie : "+(a.exit||"Animal présent")+
+  "\nCarcasse : "+(a.carcass||"Non renseignée")+" kg"+
+  "\nCommentaires : "+(a.comments||"Aucun");
+  div.append(info);
+
+  const age=ageDays(a.birth);
+  const presence=presenceDays(a);
+  if(age>=730){
+   const warning=document.createElement("p");
+   warning.className="alert";
+   warning.textContent="⚠️ Limite d'âge de 2 ans atteinte.";
+   div.append(warning);
+  }
+  if(presence>=334&&!a.exit){
+   const warning=document.createElement("p");
+   warning.className="alert";
+   warning.textContent="⚠️ Présence proche ou supérieure à 11 mois.";
+   div.append(warning);
+  }
+  if(a.passport){
+   if(a.passport.startsWith("data:image")){
+    const img=document.createElement("img");
+    img.src=a.passport;img.className="passport";
+    div.append(img);
+   }else{
+    const p=document.createElement("p");
+    p.textContent="📄 Copie du passeport conservée";
+    div.append(p);
+   }
+  }
+  const edit=document.createElement("button");
+  edit.textContent="✏️ Modifier";
+  edit.onclick=()=>editAnimal(a);
+  div.append(edit);
+  const del=document.createElement("button");
+  del.textContent="🗑️ Supprimer";
+  del.className="danger";
+  del.onclick=async()=>{
+   if(confirm("Supprimer cet animal ?")){
+    await deleteAnimal(a.id);
+    await renderAnimals();
+   }
+  };
+  div.append(del);
+  container.append(div);
+ }
+}
+
+function editAnimal(a){
+ editingId=a.id;
+ document.getElementById("formTitle").textContent="✏️ Modifier l'animal";
+ for(const [id,key] of [
+  ["national","national"],["number","number"],["birth","birth"],
+  ["entry","entry"],["entryWeight","entryWeight"],["exit","exit"],
+  ["carcass","carcass"],["comments","comments"]
+ ]){
+  document.getElementById(id).value=a[key]||"";
+ }
+ passportData=a.passport||null;
+ showPassport();
+ document.getElementById("weights").innerHTML="";
+ (a.weights||[]).forEach(w=>addWeightRow(w.date,w.weight));
+ window.scrollTo({top:0,behavior:"smooth"});
+}
+
+document.getElementById("search").oninput=renderAnimals;
+
+document.getElementById("backup").onclick=async()=>{
+ const all=await getAll();
+ const blob=new Blob([JSON.stringify(all,null,2)],{type:"application/json"});
+ const url=URL.createObjectURL(blob);
+ const link=document.createElement("a");
+ link.href=url;
+ link.download="sauvegarde-mes-taurillons.json";
+ link.click();
+ URL.revokeObjectURL(url);
+};
+
+document.getElementById("restore").onchange=async e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ try{
+  const data=JSON.parse(await file.text());
+  if(!Array.isArray(data))throw new Error();
+  if(!confirm("Importer "+data.length+" animaux ? Les numéros identiques seront remplacés."))return;
+  for(const a of data){
+   if(a.id)await saveAnimal(a);
+  }
+  await renderAnimals();
+  document.getElementById("status").textContent="Sauvegarde restaurée.";
+ }catch(err){
+  document.getElementById("status").textContent="Fichier de sauvegarde invalide.";
+ }
+};
+
+(async()=>{
+ try{
+  await openDB();
+  await renderAnimals();
+ }catch(err){
+  alert("Le stockage n'est pas disponible dans ce navigateur.");
+ }
+})();
+</script>
+</body>
+</html>
+
+HTML
